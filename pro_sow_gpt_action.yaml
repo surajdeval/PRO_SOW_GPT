@@ -1,0 +1,105 @@
+openapi: 3.1.0
+info:
+  title: SOW Trigger API Pro
+  description: API for sending SOW payload (limited fields) to Google Sheet.
+  version: 1.0.0
+servers:
+  - url: https://opengov.etlworks.com/rest/v1
+    description: Production server for the API
+paths:
+  /httplistener/SendSOWPayloadPro:
+    post:
+      operationId: sendSowPayloadPro
+      summary: Send SOW payload with applicable suites, PS request number, and account name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SowPayloadPro'
+        description: >
+          The payload must include `applicable_suites`, `ps_request_number`, and `account_name`.
+      responses:
+        '200':
+          description: Successfully processed the SOW payload.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Payload processed successfully.
+        '400':
+          description: Bad Request - Missing or invalid fields.
+        '401':
+          description: Unauthorized - Invalid authentication credentials.
+        '500':
+          description: Internal Server Error - Failed to process the request.
+      security:
+        - basicAuth: []
+components:
+  schemas:
+    SowPayloadPro:
+      type: object
+      properties:
+        applicable_suite:
+          type: string
+          description: Applicable suite, e.g., "PLC, Permitting".
+        ps_request_number:
+          type: string
+          description: The PS request number, e.g., "PS-12345".
+        account_name:
+          type: string
+          description: The name of the customer or account.
+        package_value:
+          type: string
+          description: The name of the package.
+        pro_usecases:
+          type: string
+          description: The name of usecases.
+        created_by:
+          type: string
+          description: Name or identifier of the user creating this entry.
+        supplier_engagement_hours:
+          type: string
+          description: Total hours of SEH.
+        contract_management_hours:
+          type: string
+          description: Total hours of CMH.
+        admin_training_hours:
+          type: string
+          description: Total hours of ATH.
+        hyper_adoption_hours:
+          type: string
+          description: Total hours of HAH.
+        request_management_hours:
+          type: string
+          description: Total hours of CMH.
+        docusign_hours:
+          type: string
+          description: Total hours of DSH.
+      required:
+        - ps_request_number
+        - account_name
+        - applicable_suite
+        - created_by
+        - package_value
+        - pro_usecases
+        - supplier_engagement_hours
+        - contract_management_hours
+        - admin_training_hours
+        - hyper_adoption_hours
+        - request_management_hours
+        - docusign_hours
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: >
+        Use Basic Authentication.  
+        Encode your username and password as `username:password` and provide it  
+        in the `Authorization` header as `Basic {Base64EncodedCredentials}`.

@@ -1,0 +1,295 @@
+manifest:
+  name: "PRO SOW Workflow"
+  version: "1.0"
+  steps:
+    - step: 1
+      name: "Load Manifest"
+      description: >
+        Loads the manifest YAML file contents from the provided file path.
+      inputs:
+        - name: "manifest_path"
+          description: "Filesystem path to pro_sow_gpt_manifest.yaml"
+      outputs:
+        - name: "manifest_content"
+          description: "Raw YAML text of the manifest file, captured from stdout"
+      python: |
+        with open(manifest_path, 'r') as f:
+            manifest_content = f.read()
+            print(manifest_content)
+
+    - step: 2
+      name: "Set Applicable Suite to PRO"
+      description: >
+        Sets the `applicable_suite` field to `"PRO"` in the JSON object.
+      inputs:
+        - name: sow_calculator_path
+          description: Path to the PRO SOW calculator Excel file.
+      outputs:
+        - name: json_file_path
+          description: Path to the updated JSON file.
+      python: |
+        import json, os
+
+        json_file_path = "/mnt/data/ps_request.json"
+
+        if os.path.exists(json_file_path):
+            with open(json_file_path, 'r') as f:
+                data = json.load(f)
+        else:
+            data = {}
+
+        data["applicable_suite"] = "PRO"
+
+        with open(json_file_path, 'w') as f:
+            json.dump(data, f, indent=2)
+
+        print(json.dumps(data, indent=2))
+
+    - step: 3
+      name: "Retrieve ps_request_number and account_name from Google Sheet title"
+      description: >
+        1) Extract `ps_request_number` (must start with "PS-").  
+        2) Extract `account_name` (any text before "PS-XXXX").  
+        3) Update JSON with both values.
+      inputs:
+        - name: google_sheet_title
+          description: The title of the attached Google Sheet.
+      outputs:
+        - name: json_file_path
+          description: Path to the JSON file containing request metadata.
+      python: |
+        import re, json
+
+        pattern_ps = r"(PS-\\d+)"
+        match_ps = re.search(pattern_ps, google_sheet_title)
+        if not match_ps:
+            raise ValueError("Missing PS request number in the sheet title.")
+        ps_request_number = match_ps.group(1)
+
+        pattern_acct = r"^(.*?)\\s*PS-\\d+"
+        match_acct = re.search(pattern_acct, google_sheet_title)
+        if not match_acct or not match_acct.group(1).strip():
+            raise ValueError("Missing account name in the sheet title.")
+        account_name = match_acct.group(1).strip()
+
+        json_file_path = "/mnt/data/ps_request.json"
+        try:
+            with open(json_file_path, 'r') as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+
+        data["ps_request_number"] = ps_request_number
+        data["account_name"] = account_name
+
+        with open(json_file_path, 'w') as f:
+            json.dump(data, f, indent=2)
+
+        print(json.dumps(data, indent=2))
+
+    - step: 4
+      name: "Extract Package from Scoping Sheet"
+      description: >
+        Search for the sheet name containing "PRO Calc FINAL".  
+        Find the row where Column A = "Package", and store Column B's value in the JSON under `"package"`.
+      inputs:
+        - name: sow_calculator_path
+          description: Path to the Excel scoping calculator.
+      outputs:
+        - name: json_file_path
+          description: Path to the updated JSON file.
+      python: |
+        import pandas as pd, json
+
+        xls = pd.ExcelFile(sow_calculator_path)
+        matching_sheets = [s for s in xls.sheet_names if "pro calc final" in s.lower()]
+        if not matching_sheets:
+            raise ValueError("No sheet named 'PRO Calc FINAL' found.")
+        if len(matching_sheets) > 1:
+            raise ValueError(f"Multiple matches found: {matching_sheets}")
+        sheet = matching_sheets[0]
+
+        df = pd.read_excel(xls, sheet_name=sheet, header=None)
+        package_row = df[df[0].str.strip().str.lower() == "package"]
+        if package_row.empty:
+            raise ValueError("Row with Column A = 'Package' not found.")
+
+        package_value = str(package_row.iloc[0, 1]).strip()
+
+        json_file_path = "/mnt/data/ps_request.json"
+        try:
+            with open(json_file_path, 'r') as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+
+        data["package"] = package_value
+
+        with open(json_file_path, 'w') as f:
+            json.dump(data, f, indent=2)
+
+        print(json.dumps(data, indent=2))
+
+    - step: 5
+      name: "Extract Individual PRO Hours from Scoping Sheet"
+      description: >
+        From the 'PRO Calc FINAL' sheet, extract specific PRO workstream hours from fixed cells.
+      inputs:
+        - name: sow_calculator_path
+          description: Path to the Excel scoping calculator.
+      outputs:
+        - name: json_file_path
+          description: Updated JSON with PRO workstream hour fields.
+      python: |
+        import pandas as pd, json
+
+        xls = pd.ExcelFile(sow_calculator_path)
+        sheet = [s for s in xls.sheet_names if "pro calc final" in s.lower()][0]
+        df = pd.read_excel(xls, sheet_name=sheet, header=None)
+
+        def safe_get(row, col):
+            try:
+                return df.iloc[row, col]
+            except Exception:
+                return None
+
+        extracted = {
+            "supplier_engagement_hours": safe_get(16, 5),
+            "solicitation_development_hours": safe_get(17, 5),
+            "contract_management_hours": safe_get(18, 5),
+            "request_management_hours": safe_get(20, 5),
+            "admin_training_hours": safe_get(21, 5),
+            "hyper_adoption_hours": safe_get(24, 5),
+            "docusign_hours": safe_get(19, 5),
+            "reverse_auctions": map_yes_no(safe_get(30, 2)),
+            "travel": safe_get(8,5)
+        }
+
+        json_file_path = "/mnt/data/ps_request.json"
+        try:
+            with open(json_file_path, "r") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+
+        data.update(extracted)
+
+        with open(json_file_path, "w") as f:
+            json.dump(data, f, indent=2)
+
+        print(json.dumps(data, indent=2))
+
+    - step: 6
+      name: "Generate PRO Use Cases for Exhibit 1"
+      description: >
+        Generate Exhibit 1 use cases based on selected package and hours.  
+        Removes irrelevant use cases with zero hours.
+      inputs:
+        - name: json_file_path
+          description: Path to JSON with package and hour values.
+      outputs:
+        - name: json_file_path
+          description: Updated JSON with `pro_usecases`.
+      python: |
+        import json
+
+        with open(json_file_path, "r") as f:
+            data = json.load(f)
+
+        package = data.get("package", "")
+        se_hours = data.get("supplier_engagement_hours", 0)
+        sd_hours = data.get("solicitation_development_hours", 0)
+        cm_hours = data.get("contract_management_hours", 0)
+        rm_hours = data.get("request_management_hours", 0)
+        ds_hours = data.get("docusign_hours", 0)
+
+        use_case_map = {
+            "PRO Starter": ["Solicitation Development", "Supplier Engagement", "Contract Management"],
+            "PRO Standard": ["Solicitation Development", "Supplier Engagement", "Contract Management"],
+            "Quick-Start Sourcing": ["Supplier Engagement"],
+            "Contracts + Requests": ["Request Management", "Contract Management"],
+            "Sourcing + Contracts": ["Supplier Engagement", "Contract Management"],
+            "Quick-Start Procurement": ["Solicitation Development", "Supplier Engagement"],
+            "None": ["Contract Management", "Docusign"]
+        }
+
+        use_cases = use_case_map.get(package, [])
+
+        if se_hours <= 0:
+            use_cases = [uc for uc in use_cases if uc != "Supplier Engagement"]
+        if sd_hours <= 0:
+            use_cases = [uc for uc in use_cases if uc != "Solicitation Development"]
+        if cm_hours <= 0:
+            use_cases = [uc for uc in use_cases if uc != "Contract Management"]
+        if rm_hours <= 0:
+            use_cases = [uc for uc in use_cases if uc != "Request Management"]
+        if ds_hours <= 0:
+            use_cases = [uc for uc in use_cases if uc != "Docusign"]           
+
+        data["pro_usecases"] = ", ".join(use_cases)
+
+        with open(json_file_path, "w") as f:
+            json.dump(data, f, indent=2)
+
+        print(json.dumps(data, indent=2))
+
+    - step: 7
+      name: "Retrieve End User Name"
+      description: >
+        Match the provided name to a known end user.  
+        If unique match found, set `created_by` in JSON; otherwise raise an error.
+      inputs:
+        - name: end_user_full_name
+          description: Full name of the end user.
+        - name: json_file_path
+          description: Path to the JSON file.
+      outputs:
+        - name: updated_json_file_path
+          description: Path to the updated JSON file.
+      python: |
+        import json
+
+        known_users = ["Suraj Deval", "EJ Marin","Sidney Barnes", "A.C. Long"]
+        input_name = end_user_full_name.strip().lower()
+
+        matches = [name for name in known_users if input_name in name.lower()]
+        if len(matches) == 1:
+            final_name = matches[0]
+        elif len(matches) > 1:
+            raise ValueError("Ambiguous name match. Contact EJ or Suraj.")
+        else:
+            raise ValueError("Unrecognized user. Contact EJ or Suraj.")
+
+        with open(json_file_path, "r") as f:
+            data = json.load(f)
+
+        data["created_by"] = final_name
+
+        with open(json_file_path, "w") as f:
+            json.dump(data, f, indent=2)
+
+        print(json.dumps(data, indent=2))
+
+    - step: 8
+      name: "Send SOW Payload PRO"
+      description: >
+        Load the final JSON as `sow_payload`, and send via `SendSOWPayloadPro` action.
+      inputs:
+        - name: json_file_path
+          description: Path to final JSON.
+      outputs:
+        - name: sow_payload
+          description: Loaded SOW payload.
+      action: SendSOWPayloadPro
+      details:
+        operationId: SendSOWPayloadPro
+      script:
+        instructions: >
+          1. Load final JSON into `sow_payload`.  
+          2. Call `SendSOWPayloadPro` with this data.  
+          3. Notify user of expected delivery time (~20 seconds).
+      python: |
+        import json
+        with open(json_file_path, "r") as f:
+            sow_payload = json.load(f)
+        print("✅ Loaded sow_payload.")
